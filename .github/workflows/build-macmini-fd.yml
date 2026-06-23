@@ -1,0 +1,95 @@
+name: Build MacMini2020 UEFI FD (vGIC)
+
+# 클라우드 Linux(ubuntu)에서 M1 Mac mini(j274/t8103)용 Project Mu UEFI FD 빌드.
+# macOS에선 Mu-Basetools(macOS-ARM64 미지원)로 못 빌드 → Actions의 Linux로 우회.
+# Windows용이므로 AIC_BUILD=FALSE (vGIC: ArmGicDxe + GIC base PCD). Docs/BUILDING.md 기준.
+
+on:
+  workflow_dispatch:        # 수동 트리거
+  push:
+    branches: [ "ci/cloud-build" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: false   # stuart_setup/update 가 submodule 을 받음 (BUILDING.md)
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Linux build deps (BUILDING.md)
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            uuid-dev clang llvm lld \
+            gcc-aarch64-linux-gnu g++-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            acpica-tools nasm bison mono-devel git
+          echo "--- tool check ---"
+          which clang lld ld.lld llvm-objcopy iasl nasm aarch64-linux-gnu-gcc || true
+          clang --version | head -1
+
+      - name: Python venv + stuart (edk2-pytools)
+        run: |
+          set -eux
+          python -m venv .venv
+          . .venv/bin/activate
+          python -m pip install --upgrade pip
+          # 최신 setuptools(>=81)는 pkg_resources 제거 → edk2-pytools 깨짐
+          python -m pip install 'setuptools<81'
+          python -m pip install --upgrade -r pip-requirements.txt
+
+      - name: stuart_setup
+        run: |
+          set -eux
+          . .venv/bin/activate
+          stuart_setup -c Platform/MacMini2020Pkg/PlatformBuild.py TOOL_CHAIN_TAG=CLANGPDB
+
+      - name: stuart_update (submodules + ext_deps)
+        run: |
+          set -eux
+          . .venv/bin/activate
+          stuart_update -c Platform/MacMini2020Pkg/PlatformBuild.py TOOL_CHAIN_TAG=CLANGPDB
+
+      - name: stuart_build (vGIC = AIC_BUILD=FALSE)
+        env:
+          # CLANGPDB 툴체인 (BUILDING.md). ubuntu apt 설치 경로.
+          CLANGPDB_BIN: /usr/bin/
+          CLANGPDB_AARCH64_PREFIX: aarch64-linux-gnu-
+        run: |
+          set -eux
+          . .venv/bin/activate
+          stuart_build -c Platform/MacMini2020Pkg/PlatformBuild.py \
+            TOOL_CHAIN_TAG=CLANGPDB TARGET=DEBUG \
+            "BLD_*_AIC_BUILD=FALSE"
+
+      - name: Locate FD
+        id: fd
+        run: |
+          set -eux
+          ls -la Build/MacMini2020-AARCH64/DEBUG_CLANGPDB/FV/ || true
+          find Build -name '*.fd' -print
+
+      - name: Upload FD artifact (vGIC)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacMini2020-vGIC-DEBUG-fd
+          path: |
+            Build/MacMini2020-AARCH64/DEBUG_CLANGPDB/FV/*.fd
+          if-no-files-found: warn
+
+      - name: Upload full FV (디버그용; FD 없을 때 진단)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacMini2020-FV-dir
+          path: Build/MacMini2020-AARCH64/DEBUG_CLANGPDB/FV/
+          if-no-files-found: warn
