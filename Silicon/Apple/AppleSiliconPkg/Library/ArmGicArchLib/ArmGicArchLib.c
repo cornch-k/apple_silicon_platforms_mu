@@ -52,10 +52,15 @@ ArmGicArchLibInitialize (
       IccSre = ArmGicV3GetControlSystemRegisterEnable ();
     }
 
-    if (IccSre & ICC_SRE_EL2_SRE) {
-      mGicArchRevision = ARM_GIC_ARCH_REVISION_3;
-      goto Done;
-    }
+    // NWOAS: under the m1n1 vGIC the SRE read-back at EL1 does not reflect SRE=1
+    // even though the M1 implements the GICv3 sysreg CPU interface (the M1 forces
+    // ICC_SRE_EL2.Enable=1 and the guest's ICC_SRE_EL1.SRE reads back 0), so this
+    // check fails and we wrongly fall back to GICv2 -> absent MMIO GICC -> data
+    // abort at 0x8. Force GICv3 on Apple silicon: the ICC_* CPU-interface sysregs
+    // work through the HW (virtual) interface regardless of the SRE read-back.
+    (void)IccSre;
+    mGicArchRevision = ARM_GIC_ARCH_REVISION_3;
+    goto Done;
   }
   mGicArchRevision = ARM_GIC_ARCH_REVISION_2;
 

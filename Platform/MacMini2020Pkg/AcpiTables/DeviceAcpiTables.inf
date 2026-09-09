@@ -17,9 +17,23 @@
   VERSION_STRING                 = 1.0
 
 [Sources]
-  DBG2.aslc
+  # NWOAS: DBG2 removed — it advertised the S5L debug UART @0x235200000 to Windows, and
+  # bootmgfw's direct access to it triggers an Apple L2C/IMPDEF bus error in the m1n1 hv
+  # (infinite fault loop -> watchdog reset). DBG2 is an optional debug-port table; Windows
+  # boots fine without it. (Serial debug for the OS would need a hv-emulated UART instead.)
+  # DBG2.aslc
   DSDT.asl
   FADT.aslc
+  # NWOAS Stage 1: PCIe ECAM (segment 0, bus 0-3 @ 0x690000000) so ARM64 Windows enumerates
+  # the Apple PCIe root (FL1100 USB / Ethernet / Wi-Fi). IORT intentionally OMITTED -> Windows
+  # falls back to line interrupts (_PRT INTx), which m1n1 can inject; it cannot drive Apple MSI.
+  MCFG.aslc
+  # NWOAS §3.2: IORT with ONE Named Component node for \_SB.SCB0.XHC0 (the synthetic
+  # ACPI0004/PNP0D10 xHCI). NumIdMappings=0, no ITS-Group/SMMU node -> supplies the
+  # per-device DMA-master metadata Windows ARM64 needs to build a functional DMA adapter
+  # (so AllocateCommonBuffer/DCBAA succeeds) WITHOUT creating any MSI/ITS domain (INTx via
+  # _PRT/_CRS preserved). Mirrors RPi4's Iort.aslc that pairs with the same DSDT pattern.
+  IORT.aslc
 
 [Packages]
   ArmPkg/ArmPkg.dec

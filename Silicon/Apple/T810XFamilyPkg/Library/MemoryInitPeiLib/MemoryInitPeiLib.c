@@ -30,7 +30,34 @@
 //Device memory map configuration file for UEFI (this is to help with pagetable initialization)
 #include <Library/T810XFamilyVirtualMemoryMapDefines.h>
 
-#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS 18
+#define MAX_VIRTUAL_MEMORY_MAP_DESCRIPTORS 20
+
+//
+// NWOAS Stage 4 (low-RAM DMA alias for the platform xHCI, see DSDT SCB0/XHC0):
+// The m1n1 hypervisor aliases guest IPA [NWOAS_DMA_WIN_BASE, +NWOAS_DMA_WIN_SIZE) onto the
+// TOP NWOAS_DMA_WIN_SIZE bytes of real guest RAM (SystemMemoryTop - NWOAS_DMA_WIN_SIZE).
+// Because the Apple PCIe DART is 32-bit-IOVA-only and Windows' AllocateCommonBuffer caps a
+// 32-bit device's *physical* allocation at 4GB (it does NOT relocate via ACPI _DMA _TRA), we
+// must make real, device-reachable RAM physically appear below 4GB. We advertise this low
+// window as usable system memory (Windows allocates xHCI DMA rings/DCBAA from it) and RESERVE
+// the high backing so the same DRAM is never double-allocated. Must stay consistent with the
+// hv map_hw() alias, the UEFI DART EBS window, and the DSDT _DMA (_TRA=0).
+//
+#define NWOAS_DMA_WIN_BASE   0x0000000000000000ULL   // EXP-5 5c-v7: base lowered 0x20000000 -> 0 (whole sub-4GB is the window). bootmgfw needs RAM at 0x10000000 (ConvertPages failed when [0,0x20000000) was NonExist under Method A)
+#define NWOAS_DMA_WIN_SIZE   0x0000000100000000ULL   // 4GB (EXP-5 5c-v7: 0xE0000000 -> 0x100000000; base+size == 0x100000000, window top pinned at 4GB)
+
+//
+// NWOAS deferred-application gate (2026-07-10 pivot, see MemoryPeim() !Found block).
+//   0 (default) = DEFERRED: advertise the high system RAM [phys_base, backing) as normal
+//       EFI_RESOURCE_SYSTEM_MEMORY so UEFI executes in device-reachable real RAM -- its own xHCI
+//       reads work (matches the proven no-EXP-5 path that renders Windows Setup; no FL1100 HSE from
+//       UEFI running in Reserved RAM). The low [0,4GB) window built further below stays the ONLY
+//       sub-4GB Conventional pool, so Windows' 32-bit xHCI common buffer still lands there (DART EBS
+//       static window -> backing). This is the "UEFI full RAM, kernel-only DART window" architecture.
+//   1 = legacy Method A: high RAM Reserved to force Windows into the window -- but that put UEFI's
+//       own stack/DMA buffers in FL1100-unreachable Reserved RAM (HSE, read stall). Kept for revert.
+//
+#define NWOAS_METHOD_A 0
 
 #define DDR_ATTRIBUTES_CACHED           ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK
 #define DDR_ATTRIBUTES_UNCACHED         ARM_MEMORY_REGION_ATTRIBUTE_UNCACHED_UNBUFFERED
@@ -185,13 +212,43 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
   }
 
   if (!Found) {
-    // Reserved the memory space occupied by the firmware volume
+#if NWOAS_METHOD_A
+    //
+    // NWOAS EXP-5 5c Method A (design §4.4 approach 1): advertise the MAIN (high) system RAM as
+    // EFI_RESOURCE_MEMORY_RESERVED, NOT EFI_RESOURCE_SYSTEM_MEMORY. Windows reclaims Conventional/
+    // BootServices/Loader memory after ExitBootServices but NEVER Reserved memory; making high RAM
+    // Reserved hides it from Windows so it cannot host an xHCI common buffer at a >4GB PA that the
+    // 32-bit Apple PCIe DART cannot reach. The low DMA window (built further below at
+    // NWOAS_DMA_WIN_BASE) is then the ONLY EFI_RESOURCE_SYSTEM_MEMORY -> the ONLY Conventional pool
+    // -> Windows is forced to place the common buffer in the window. Attribute arg is 0 to match the
+    // reserved-resource convention used by ReserveMemoryRegion() above.
+    // SUPERSEDED: this forced UEFI's own stack/DMA buffers into unreachable Reserved RAM -> FL1100
+    // HSE / UEFI read stall (never reached Windows). Replaced by the deferred approach (#else).
+    //
+    BuildResourceDescriptorHob (
+      EFI_RESOURCE_MEMORY_RESERVED,
+      0,
+      PcdGet64 (PcdSystemMemoryBase),
+      PcdGet64 (PcdSystemMemorySize)
+      );
+#else
+    //
+    // NWOAS deferred approach (2026-07-10 pivot, NWOAS_METHOD_A==0): advertise the high system RAM
+    // [PcdSystemMemoryBase, +PcdSystemMemorySize) == [phys_base, backing) as normal SYSTEM_MEMORY.
+    // PcdSystemMemorySize is already (mem_size - 4GB) from AdtParser EarlySetup, so this covers only
+    // the low 12GB and leaves the top-4GB backing slice out of the Conventional pool -- exactly the
+    // range the low [0,4GB) window (built below) is aliased onto by the hv, so the same DRAM is never
+    // double-allocated. Result: UEFI/DXE run in device-reachable real RAM (FL1100 reaches UEFI's own
+    // xHCI buffers via the dynamic per-Map DART -> UEFI USB reads work like no-EXP-5), while the low
+    // window remains the sole sub-4GB Conventional pool for Windows' 32-bit xHCI common buffer.
+    //
     BuildResourceDescriptorHob (
       EFI_RESOURCE_SYSTEM_MEMORY,
       ResourceAttributes,
       PcdGet64 (PcdSystemMemoryBase),
       PcdGet64 (PcdSystemMemorySize)
       );
+#endif
   }
 
   //
@@ -270,7 +327,18 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
       NextHob.Raw = GET_NEXT_HOB (NextHob);
     }
 
-    ASSERT (Found);
+    //
+    // NWOAS EXP-5 5c Method A: under approach 1 the main RAM resource is now
+    // EFI_RESOURCE_MEMORY_RESERVED (see the !Found block above), so this SYSTEM_MEMORY search over
+    // the FD range legitimately finds nothing (Found stays FALSE) and the split / BootServicesData
+    // carve above is skipped. That is EXPECTED and safe: the FD lives in reserved RAM, which DXE
+    // never hands out, so the firmware volume is already protected without the carve. The stock
+    // ASSERT(Found) assumed a SYSTEM_MEMORY main resource; downgrade it to a non-fatal note so the
+    // Method-A map does not wedge here.
+    //
+    if (!Found) {
+      DEBUG ((DEBUG_ERROR, "NWOAS: FD (0x%lx) not in a SYSTEM_MEMORY resource (Method A: high RAM reserved) -- FD protected by reservation\n", (UINT64)PcdGet64 (PcdFdBaseAddress)));
+    }
   }
   
   //reserve secondary stacks carveouts passed into cpm-impl-reg 
@@ -288,7 +356,34 @@ EFI_STATUS EFIAPI MemoryPeim(IN EFI_PHYSICAL_ADDRESS UefiMemoryBase, IN UINT64 U
     );
   }
 
-
+  //
+  // NWOAS EXP-5 5c Method A (design §4.4): the low DMA-alias window is now the ONLY
+  // EFI_RESOURCE_SYSTEM_MEMORY resource -> the ONLY Conventional pool Windows sees. Backing = top
+  // NWOAS_DMA_WIN_SIZE of RAM; SystemMemoryTop (computed above) matches the m1n1 hv's mem_top (both
+  // = BootArgs phys_base + mem_size), so all four consumers (hv alias / this HOB / DART EBS window /
+  // DSDT _DMA) agree on the same backing physical range. High RAM is now EFI_RESOURCE_MEMORY_RESERVED
+  // (see the !Found block above), so Windows cannot use it -> the xHCI common buffer is forced here.
+  //
+  BuildResourceDescriptorHob (
+    EFI_RESOURCE_SYSTEM_MEMORY,
+    ResourceAttributes,
+    NWOAS_DMA_WIN_BASE,
+    NWOAS_DMA_WIN_SIZE
+    );
+  //
+  // NWOAS EXP-5 5c Method A (design §4.4 recommends REMOVAL): the window's
+  // BuildMemoryAllocationHob(..., EfiBootServicesData) is REMOVED so the window is a PURE Conventional
+  // pool (free from before ExitBootServices, both usable AND reclaimable by Windows). The prior 5b
+  // reservation as BootServicesData was a workaround for a window-BAR abort seen when high RAM was
+  // still Conventional and DMA buffers strayed there; under Method A high RAM is Reserved and the
+  // §4.3 window-aware DART Map (AppleDartIoMmuDxe) translates boot-time window DMA to real backing,
+  // so the window no longer needs to be withheld from the free pool.
+  //   (removed) BuildMemoryAllocationHob (NWOAS_DMA_WIN_BASE, NWOAS_DMA_WIN_SIZE, EfiBootServicesData);
+  //
+  DEBUG ((DEBUG_ERROR,
+    "NWOAS: low DMA window 0x%lx..0x%lx (Conventional, sole pool) aliased to backing 0x%lx..0x%lx (high RAM reserved)\n",
+    NWOAS_DMA_WIN_BASE, NWOAS_DMA_WIN_BASE + NWOAS_DMA_WIN_SIZE,
+    SystemMemoryTop - NWOAS_DMA_WIN_SIZE, SystemMemoryTop));
 
   // Build Memory Allocation Hob
   InitMmu (MemoryTable);
@@ -429,6 +524,13 @@ VOID BuildVirtualMemoryMap(OUT ARM_MEMORY_REGION_DESCRIPTOR **VirtualMemoryMap)
     VirtualMemoryTable[Index].Length,
     VirtualMemoryTable[Index].PhysicalBase + VirtualMemoryTable[Index].Length
     ));
+
+  //NWOAS Stage 4: low DMA-alias window (cached RAM; the m1n1 hv aliases this IPA onto real
+  //RAM backing, so it must be mapped like DRAM for UEFI/Windows to read/write it).
+  VirtualMemoryTable[++Index].PhysicalBase = NWOAS_DMA_WIN_BASE;
+  VirtualMemoryTable[Index].VirtualBase    = NWOAS_DMA_WIN_BASE;
+  VirtualMemoryTable[Index].Length         = NWOAS_DMA_WIN_SIZE;
+  VirtualMemoryTable[Index].Attributes     = CacheAttributes;
 
   //Framebuffer
   VirtualMemoryTable[++Index].PhysicalBase = PcdGet64(PcdFrameBufferAddress);

@@ -33,7 +33,7 @@ class CommonPlatform():
     PackagesSupported = ("MacMini2020Pkg",)
     ArchSupported = ("AARCH64",)
     TargetsSupported = ("DEBUG", "RELEASE", "NOOPT")
-    Scopes = ('MacMini2020', 'gcc_aarch64_linux', 'edk2-build', 'cibuild')
+    Scopes = ('MacMini2020', 'gcc_aarch64_linux', 'edk2-build', 'cibuild', 'global-nix')
     WorkspaceRoot = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     PackagesPath = ("Platform", "MU_BASECORE", "Common/MU", "Common/TIANO", "Common/MU_OEM_SAMPLE", "Silicon/ARM/TIANO", "Silicon/Apple", "Common/MU_DFCI", "mu_feature_debugger")
 

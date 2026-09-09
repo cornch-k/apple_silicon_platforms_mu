@@ -523,6 +523,19 @@ STATIC EFI_STATUS EFIAPI AppleBootTimeEmbeddedFirmwareDriverBindingSupported(
     UsbFirmwareLoadSuccessful = TRUE;
     goto CloseProtocolAndExit;
   }
+  //
+  // NWOAS: refuse to upload a stub/short blob. The ASM2214A firmware is exactly 0x18000
+  // bytes; XhciFirmwareBlob.h ships as a 2-byte BUILD STUB until the real firmware is
+  // extracted from the mini's macOS. Uploading garbage would wedge the controller, so
+  // skip the upload (leaving it in ROM mode) rather than corrupt it.
+  //
+  if (ARRAY_SIZE(XhciFirmwareBlob) < 0x18000) {
+    DEBUG((DEBUG_ERROR, "%a - XhciFirmwareBlob is %u bytes (build stub); expected 0x18000 - "
+           "skipping upload. Provide the real ASM2214A firmware (asahi-fwextract).\n",
+           __FUNCTION__, (UINT32)ARRAY_SIZE(XhciFirmwareBlob)));
+    UsbFirmwareLoadSuccessful = FALSE;
+    goto CloseProtocolAndExit;
+  }
   DEBUG((DEBUG_INFO, "%a - uploading XHCI controller firmware\n", __FUNCTION__));
   AppleAsmediaLoadFirmware(PciIoProtocol, XhciFirmwareBlob, ARRAY_SIZE(XhciFirmwareBlob), &UsbFirmwareLoadSuccessful);
   //

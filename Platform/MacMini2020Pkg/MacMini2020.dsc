@@ -32,7 +32,7 @@
   SKUID_IDENTIFIER               = DEFAULT
   FLASH_DEFINITION               = MacMini2020Pkg/MacMini2020.fdf
   SECURE_BOOT_ENABLE             = FALSE #disable secure boot for now
-  AIC_BUILD                      = TRUE #AIC build enabled by default, change to false if you want to use a vGIC
+  AIC_BUILD                      = FALSE #NWOAS: vGIC build (m1n1 EL2 hypervisor provides the vGIC)
   NETWORK_TLS_ENABLE             = TRUE
 
 
@@ -47,6 +47,12 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdSmbiosSystemSku|"Mac Mini (Mac9,1)"
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers|2 # M1 Max case is hardcoded for now.
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Darts|4 # M1 Max case is hardcoded for now.
+  # NWOAS stage-8: the BootManager does a WARM RESET when MemoryTypeInformation changes
+  # (BmMisc.c BmSetMemoryTypeInformationVariable). On real HW this self-corrects on the
+  # 2nd boot via the persisted NVRAM variable, but under the m1n1 tethered hv the reset
+  # ends the run (no persisted store / no reboot) -> boot stops right at Ready-To-Boot.
+  # Disable the reset so the BootManager proceeds straight to launching boot options.
+  gEfiMdeModulePkgTokenSpaceGuid.PcdResetOnMemoryTypeInformationChange|FALSE
   #will be changed later on, default values
   # gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferWidth|1920
   # gAppleSiliconPkgTokenSpaceGuid.PcdFrameBufferHeight|1080

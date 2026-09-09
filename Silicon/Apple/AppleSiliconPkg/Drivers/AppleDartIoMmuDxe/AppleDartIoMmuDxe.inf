@@ -46,6 +46,7 @@
   MemoryAllocationLib
   UefiDriverEntryPoint
   DxeServicesLib
+  DxeServicesTableLib
   IoLib
   PcdLib
   UefiLib
@@ -56,6 +57,9 @@
 [Pcd]
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleSocIdentifier
   gEmbeddedTokenSpaceGuid.PcdDmaDeviceOffset
+  gArmTokenSpaceGuid.PcdSystemMemoryBase     # NWOAS: invalid-BootArgs fallback only (module-local unpatched copy)
+  gArmTokenSpaceGuid.PcdSystemMemorySize
+  gAppleSiliconPkgTokenSpaceGuid.PcdBootArgsPointer  # NWOAS: BootArgs (phys_base/mem_size) for the low-RAM DMA alias backing
 
 [FixedPcd]
   gAppleSiliconPkgTokenSpaceGuid.PcdAppleNumDwc3Controllers

@@ -60,6 +60,7 @@ ArmMemoryAttributeToPageAttribute (
 
     case ARM_MEMORY_REGION_ATTRIBUTE_WRITE_BACK_XP:
     case ARM_MEMORY_REGION_ATTRIBUTE_DEVICE:
+    case ARM_MEMORY_REGION_ATTRIBUTE_DEVICE_NGNRE:
       if (ArmReadCurrentEL () == AARCH64_EL2) {
         Permissions = TT_XN_MASK;
       } else {
@@ -87,6 +88,10 @@ ArmMemoryAttributeToPageAttribute (
     // Uncached and device mappings are treated as outer shareable by default,
     case ARM_MEMORY_REGION_ATTRIBUTE_UNCACHED_UNBUFFERED:
       return TT_ATTR_INDX_MEMORY_NON_CACHEABLE;
+
+    // NWOAS: Apple PCIe MMIO -> Device-nGnRE (MAIR index 4)
+    case ARM_MEMORY_REGION_ATTRIBUTE_DEVICE_NGNRE:
+      return TT_ATTR_INDX_DEVICE_MEMORY_NGNRE | Permissions;
 
     default:
       ASSERT (0);
@@ -775,7 +780,9 @@ ArmConfigureMmu (
     MAIR_ATTR (TT_ATTR_INDX_DEVICE_MEMORY, MAIR_ATTR_DEVICE_MEMORY)               |
     MAIR_ATTR (TT_ATTR_INDX_MEMORY_NON_CACHEABLE, MAIR_ATTR_NORMAL_MEMORY_NON_CACHEABLE) |
     MAIR_ATTR (TT_ATTR_INDX_MEMORY_WRITE_THROUGH, MAIR_ATTR_NORMAL_MEMORY_WRITE_THROUGH) |
-    MAIR_ATTR (TT_ATTR_INDX_MEMORY_WRITE_BACK, MAIR_ATTR_NORMAL_MEMORY_WRITE_BACK)
+    MAIR_ATTR (TT_ATTR_INDX_MEMORY_WRITE_BACK, MAIR_ATTR_NORMAL_MEMORY_WRITE_BACK)  |
+    // NWOAS: index 4 = Device-nGnRE, for Apple PCIe MMIO (posted writes / early ack)
+    MAIR_ATTR (TT_ATTR_INDX_DEVICE_MEMORY_NGNRE, MAIR_ATTR_DEVICE_MEMORY_NGNRE)
     );
 
   ArmSetTTBR0 (TranslationTable);

@@ -84,7 +84,7 @@
   #
   gArmTokenSpaceGuid.PcdPciMmio32Base|0xc0000000
   gArmTokenSpaceGuid.PcdPciMmio32Size|0x40000000
-  gEfiMdePkgTokenSpaceGuid.PcdPciMmio32Translation|0x500000000
+  gEfiMdePkgTokenSpaceGuid.PcdPciMmio32Translation|0x600000000
   gEfiMdePkgTokenSpaceGuid.PcdPciMmio64Translation|0x0
   #
   # 64 bit PCIe MMIO *is* prefetchable.
@@ -112,7 +112,7 @@
   #
   gArmTokenSpaceGuid.PcdPciMmio32Base|0xc0000000
   gArmTokenSpaceGuid.PcdPciMmio32Size|0x40000000
-  gEfiMdePkgTokenSpaceGuid.PcdPciMmio32Translation|0x500000000
+  gEfiMdePkgTokenSpaceGuid.PcdPciMmio32Translation|0x600000000
   gEfiMdePkgTokenSpaceGuid.PcdPciMmio64Translation|0x0
   #
   # 64 bit PCIe MMIO *is* prefetchable.

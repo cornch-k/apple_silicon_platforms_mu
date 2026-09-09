@@ -72,6 +72,15 @@ STATIC EFI_STATUS AppleSiliconPciePlatformDxeGetResetGpios(dt_node_t *SubNode, I
   //
   UINT32 *FunctionPerst = (UINT32 *)dt_node_prop(SubNode, "function-perst", &len);
   //
+  // NWOAS: guard a missing/short "function-perst" so we return an error instead of
+  // dereferencing NULL. This driver runs before BDS on every boot; a NULL fault here
+  // would brick the boot. A missing reset GPIO just means we skip that port.
+  //
+  if (FunctionPerst == NULL || len < 4 * sizeof(UINT32)) {
+    DEBUG((DEBUG_ERROR, "%a - 'function-perst' missing/short; cannot get reset GPIO\n", __FUNCTION__));
+    return EFI_NOT_FOUND;
+  }
+  //
   // Get the reset GPIO values from the node.
   //
 
@@ -145,6 +154,12 @@ STATIC EFI_STATUS AppleSiliconPciePlatformDxeSetupPciePort(APPLE_PCIE_COMPLEX_IN
   PciePortInfo->PortSubNode = SubNode;
 
   Status = AppleSiliconPciePlatformDxeGetResetGpios(SubNode, Index, &ResetGpioStruct);
+  if (EFI_ERROR(Status)) {
+    // NWOAS: no reset GPIO => can't bring this port up. Return the error so the caller
+    // skips the port (it no longer ASSERTs), keeping the boot alive.
+    DEBUG((DEBUG_ERROR, "%a - reset GPIO lookup failed (%r); skipping port\n", __FUNCTION__, Status));
+    return Status;
+  }
 
   DEBUG((DEBUG_INFO, "%a - Reset GPIO number is 0x%x\n", __FUNCTION__, ResetGpioStruct.GpioNum));
   PciePortInfo->ResetGpioDesc = ResetGpioStruct;
@@ -335,8 +350,23 @@ STATIC EFI_STATUS AppleSiliconPciePlatformDxeSetupPciePort(APPLE_PCIE_COMPLEX_IN
   }
 
   AppleSiliconPcieClearBits(PORT_APPCLK_CGDIS, PciePortInfo->DeviceBaseAddress + PORT_APPCLK);
-  
-  DEBUG((DEBUG_INFO, "%a - PCIe port %d setup done\n", __FUNCTION__, PciePortInfo->DevicePortIndex));
+
+  //
+  // NWOAS Stage 2: unmask this port's INTx aggregate. Windows enumerates the PCIe via ACPI
+  // (MCFG + PNP0A08, added Stage 1), but a downstream leaf device's PnP StartDevice cannot
+  // complete its interrupt connection until the physical port INTx line is unmasked here:
+  // device INTA-D -> PORT_INTSTAT bits 0-3 -> this port's aggregate AIC SPI (port0=695,
+  // port1(FL1100)=698, port2(Ethernet)=701) -> m1n1 vGIC -> guest. We mask ALL sources first,
+  // then unmask ONLY INTx (bits 0-3): the other sources (AER/MSI/link/completion-timeout) are
+  // not serviced by the m1n1 hv and could storm. The hv storm fix (hv_exc.c: aic_set_mask on
+  // level-IRQ inject, maintenance-EOI unmask) keeps even INTx from re-storming EL2 before the
+  // guest ISR services it. Requires the storm-fixed m1n1-bare (kmutil) to be installed.
+  //
+  MmioWrite32 (PciePortInfo->DeviceBaseAddress + PORT_INTSTAT,   0xFFFFFFFF);          // clear stale status
+  MmioWrite32 (PciePortInfo->DeviceBaseAddress + PORT_INTMSKSET, 0xFFFFFFFF);          // mask all sources
+  MmioWrite32 (PciePortInfo->DeviceBaseAddress + PORT_INTMSKCLR, PORT_INT_INTx_MASK);  // unmask INTx (bits 0-3)
+
+  DEBUG((DEBUG_INFO, "%a - PCIe port %d setup done (NWOAS: INTx unmasked)\n", __FUNCTION__, PciePortInfo->DevicePortIndex));
   return EFI_SUCCESS;
 }
 
@@ -362,6 +392,16 @@ AppleSiliconPciPlatformDxeInitialize(
     //
 
     DEBUG((DEBUG_INFO, "%a - started\n", __FUNCTION__));
+
+    //
+    // NWOAS: bail gracefully (don't fault in the dt_node_reg below) if the platform DT
+    // has no 'apcie' node or the allocation failed. No PCIe => no USB-A, but the boot
+    // continues to BDS rather than dereferencing NULL before BDS on every boot.
+    //
+    if (ApcieNode == NULL || PcieComplexInfoStruct == NULL) {
+      DEBUG((DEBUG_ERROR, "%a - no 'apcie' DT node (or alloc failed); skipping PCIe bring-up\n", __FUNCTION__));
+      return EFI_SUCCESS;
+    }
 
     //
     // Pull the ECAM base address from the FDT. Ditto for "rc" base address.
@@ -423,10 +463,20 @@ AppleSiliconPciPlatformDxeInitialize(
       DEBUG((DEBUG_INFO, "%a - starting PCIe port setup\n", __FUNCTION__));
       Status = AppleSiliconPciePlatformDxeSetupPciePort(PcieComplexInfoStruct, PcieSubNode, PciePortIndex);
       if(EFI_ERROR(Status)) {
-        DEBUG((DEBUG_ERROR, "%a - Port setup failed\n", __FUNCTION__));
-        ASSERT_EFI_ERROR(Status);
+        //
+        // NWOAS: do NOT ASSERT here. This is a DXE_DRIVER with [Depex] TRUE, so it runs
+        // on EVERY boot BEFORE BDS. With PcdDebugPropertyMask|0x2f (ASSERT + DEADLOOP)
+        // an ASSERT_EFI_ERROR would CpuDeadLoop() the firmware short of BDS whenever a
+        // port's REFCLK/PortReady times out -- exactly the "ASMedia controller isn't
+        // working" failure this driver was disabled for. Degrade to skipping the port:
+        // a failed bring-up means "no device on that port" (e.g. no USB-A), NOT a
+        // bricked boot. The working UEFI->BDS path must survive a PCIe port failure.
+        //
+        DEBUG((DEBUG_ERROR, "%a - Port %d setup failed (%r) - skipping port, continuing boot\n",
+               __FUNCTION__, PciePortIndex, Status));
+      } else {
+        DEBUG((DEBUG_ERROR, "%a - Port setup succeeded\n", __FUNCTION__));
       }
-      DEBUG((DEBUG_ERROR, "%a - Port setup succeeded\n", __FUNCTION__));
       PciePortIndex++;
     }
 

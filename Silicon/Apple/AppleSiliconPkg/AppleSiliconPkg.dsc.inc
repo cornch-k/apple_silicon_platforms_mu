@@ -73,7 +73,14 @@
   gAppleSiliconPkgTokenSpaceGuid.PcdUIApplicationFile|{ 0x8A, 0x70, 0x42, 0x40, 0x2D, 0x0F, 0x23, 0x48, 0xAC, 0x60, 0x0D, 0x77, 0xB3, 0x11, 0x18, 0x89 }
 
   #EFI debug settings
-  gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x2f
+  # NWOAS stage-8: was 0x2f (DEADLOOP bit 0x20 set) -> every failed ASSERT() in this DEBUG
+  # build hangs forever in CpuDeadLoop. run20 confirmed the "loader->kernel handoff hang" is
+  # exactly such a hang: winload's SetVariable path trips a chain of ASSERTs in
+  # MuVarPolicyFoundationDxe that never occur on the platforms this UEFI was authored for.
+  # Clear DEADLOOP (and BREAKPOINT 0x10) so ASSERTs still PRINT but return and let boot
+  # continue: 0x2f & ~0x30 = 0x0f (ASSERT+PRINT+CODE+CLEAR_MEMORY kept). Crash-prone asserts
+  # that are followed by a NULL deref are handled with targeted lib fixes (e.g. CompareGuid).
+  gEfiMdePkgTokenSpaceGuid.PcdDebugPropertyMask|0x0f
   gEfiMdePkgTokenSpaceGuid.PcdDebugPrintErrorLevel|0xFFFFFF4F
   gEfiMdePkgTokenSpaceGuid.PcdUefiLibMaxPrintBufferSize|320
   gEfiMdePkgTokenSpaceGuid.PcdReportStatusCodePropertyMask|0xff
@@ -595,6 +602,7 @@
 !endif
   MdeModulePkg/Core/RuntimeDxe/RuntimeDxe.inf
   AppleSiliconPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
+  AppleSiliconPkg/Drivers/FbDumpDxe/FbDumpDxe.inf
   MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer.inf
   MdeModulePkg/Universal/CapsuleRuntimeDxe/CapsuleRuntimeDxe.inf
   EmbeddedPkg/EmbeddedMonotonicCounter/EmbeddedMonotonicCounter.inf
@@ -605,6 +613,7 @@
   }
   EmbeddedPkg/MetronomeDxe/MetronomeDxe.inf
   AppleSiliconPkg/Drivers/AppleDartIoMmuDxe/AppleDartIoMmuDxe.inf
+  AppleSiliconPkg/Drivers/NwoasHideHighRamDxe/NwoasHideHighRamDxe.inf
 
   # Fake Variable Services
   MdeModulePkg/Universal/Variable/RuntimeDxe/VariableRuntimeDxe.inf
@@ -676,7 +685,7 @@
   MdeModulePkg/Bus/Scsi/ScsiBusDxe/ScsiBusDxe.inf
   MdeModulePkg/Bus/Scsi/ScsiDiskDxe/ScsiDiskDxe.inf
   MdeModulePkg/Universal/Disk/UdfDxe/UdfDxe.inf
-  #MdeModulePkg/Bus/Pci/NvmExpressDxe/NvmExpressDxe.inf
+  MdeModulePkg/Bus/Pci/NvmExpressDxe/NvmExpressDxe.inf
   MdeModulePkg/Universal/Disk/RamDiskDxe/RamDiskDxe.inf
   AppleSiliconPkg/Drivers/BootRamdiskHelperDxe/BootRamdiskHelperDxe.inf
 
@@ -725,11 +734,26 @@
   # PCI support
   #
   ArmPkg/Drivers/ArmPciCpuIo2Dxe/ArmPciCpuIo2Dxe.inf
-  MdeModulePkg/Bus/Pci/PciHostBridgeDxe/PciHostBridgeDxe.inf
+  #
+  # NWOAS: give the PCI RootBridge the REAL IoMmuLib (default is IoMmuLibNull, which
+  # always reports "no IoMmu" so RootBridgeIo.Map hands out raw >4GB physical addresses
+  # that the USB-A FL1100 controller cannot reach). The real IoMmuLib routes DMA through
+  # the installed EDKII_IOMMU_PROTOCOL (our AppleDartIoMmuDxe), giving <4GB IOVAs that the
+  # apcie DART translates to the >4GB buffers. Scoped to this module so the IoMmu Depex is
+  # not forced onto every DmaLib consumer.
+  #
+  MdeModulePkg/Bus/Pci/PciHostBridgeDxe/PciHostBridgeDxe.inf {
+    <LibraryClasses>
+      IoMmuLib|MdeModulePkg/Library/IoMmuLib/IoMmuLib.inf
+  }
   MdeModulePkg/Bus/Pci/PciBusDxe/PciBusDxe.inf
   MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
   #
   # Temporary hack: disable PCIe support while debugging why the ASMedia controller isn't working
   #
   AppleSiliconPkg/Drivers/AppleSiliconPciPlatformDxe/AppleSiliconPciPlatformDxe.inf
+  # NWOAS: build the ASM2214A firmware-helper so its code path is compile-verified. It
+  # only enters the FV when MacMini2020.fdf enables it (Stage 2), which the user does
+  # after dropping in the real XhciFirmwareBlob.h (asahi-fwextract on the mini's macOS).
+  AppleSiliconPkg/Drivers/AppleBootTimeEmbeddedFirmwareHelperDxe/AppleBootTimeEmbeddedFirmwareHelperDxe.inf
   AppleSiliconPkg/Drivers/AppleEmbeddedGpioControllerDxe/AppleEmbeddedGpioControllerDxe.inf

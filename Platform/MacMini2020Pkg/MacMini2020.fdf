@@ -125,6 +125,7 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
   INF EmbeddedPkg/RealTimeClockRuntimeDxe/RealTimeClockRuntimeDxe.inf
   INF EmbeddedPkg/MetronomeDxe/MetronomeDxe.inf
   INF AppleSiliconPkg/Drivers/AppleDartIoMmuDxe/AppleDartIoMmuDxe.inf
+  INF AppleSiliconPkg/Drivers/NwoasHideHighRamDxe/NwoasHideHighRamDxe.inf
 
   INF MdeModulePkg/Universal/Variable/RuntimeDxe/VariableRuntimeDxe.inf
 !if $(SECURE_BOOT_ENABLE) == TRUE
@@ -147,19 +148,23 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
   INF MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer.inf
 
   INF AppleSiliconPkg/Drivers/SimpleFbDxe/SimpleFbDxe.inf
+  INF AppleSiliconPkg/Drivers/FbDumpDxe/FbDumpDxe.inf
 
   #
   # PCIe Support (required to bring up USB-A among other fun stuff)
   #
-  #INF ArmPkg/Drivers/ArmPciCpuIo2Dxe/ArmPciCpuIo2Dxe.inf
-  #INF MdeModulePkg/Bus/Pci/PciHostBridgeDxe/PciHostBridgeDxe.inf
-  #INF MdeModulePkg/Bus/Pci/PciBusDxe/PciBusDxe.inf
+  # NWOAS: re-enabled to bring up the USB-A xHCI (ASMedia ASM2214A) behind PCIe pci@1,0,
+  # so a USB-A install drive can boot (the USB-C/CD321x path is dead by Apple design --
+  # M1 is sink pre-OS). Apple host-bridge lib is already wired in AppleSiliconPkg.dsc.inc.
+  INF ArmPkg/Drivers/ArmPciCpuIo2Dxe/ArmPciCpuIo2Dxe.inf
+  INF MdeModulePkg/Bus/Pci/PciHostBridgeDxe/PciHostBridgeDxe.inf
+  INF MdeModulePkg/Bus/Pci/PciBusDxe/PciBusDxe.inf
   INF MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
 
   #NVMe Support
   #TODO: ANS2/SART driver
   #INF AppleSiliconPkg/Drivers/AppleANS2Dxe/AppleANS2Dxe.inf
-  #INF MdeModulePkg/Bus/Pci/NvmExpressDxe/NvmExpressDxe.inf
+  INF MdeModulePkg/Bus/Pci/NvmExpressDxe/NvmExpressDxe.inf
 
   #
   # Virtual Keyboard
@@ -172,10 +177,15 @@ FvNameGuid         = 84c90f2e-22a5-4c84-a199-a17f7ea7cf6d
 
   INF AppleSiliconPkg/Drivers/AppleEmbeddedGpioControllerDxe/AppleEmbeddedGpioControllerDxe.inf
   #
-  # PCIe support is disabled for now.
+  # NWOAS: PCIe DEVICE bring-up + ASM2214A firmware. m1n1's pcie_init (via -m pcie_init.py)
+  # brings up the controller + root ports, but NOT the downstream device links (retest4:
+  # root ports visible, no devices behind them) -- those need this driver's per-port
+  # PERST/REFCLK/LTSSM. The firmware-helper then uploads the ASM2214A firmware (now the
+  # REAL 0x18000-byte blob extracted from the macOS kernelcache) so it becomes a working
+  # xHCI that XhciDxe can bind.
   #
-  #INF AppleSiliconPkg/Drivers/AppleSiliconPciPlatformDxe/AppleSiliconPciPlatformDxe.inf
-  #INF AppleSiliconPkg/Drivers/AppleBootTimeEmbeddedFirmwareHelperDxe/AppleBootTimeEmbeddedFirmwareHelperDxe.inf
+  INF AppleSiliconPkg/Drivers/AppleSiliconPciPlatformDxe/AppleSiliconPciPlatformDxe.inf
+  INF AppleSiliconPkg/Drivers/AppleBootTimeEmbeddedFirmwareHelperDxe/AppleBootTimeEmbeddedFirmwareHelperDxe.inf
 
   #
   # DWC3 bringup module.
